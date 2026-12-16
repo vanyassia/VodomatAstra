@@ -1,8 +1,9 @@
+import {fixedViews} from './fallback'
 import * as T from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js'
 import {model,screen,door,bottle,water} from './model'
-const $=q=>document.querySelector(q),canvas=$('canvas'),renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true,preserveDrawingBuffer:true})
+const $=q=>document.querySelector(q),canvas=$('canvas'),context=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:true}),renderer=context?new T.WebGLRenderer({canvas,context,alpha:true,antialias:true,preserveDrawingBuffer:true}):null
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(24,1,.07,30),ctrl=new OrbitControls(cam,canvas)
 scene.add(model)
 ctrl.enablePan=false;ctrl.minDistance=.36;ctrl.maxDistance=10;ctrl.maxPolarAngle=1.73;ctrl.minPolarAngle=.22
@@ -27,17 +28,24 @@ let ctx=shade.getContext('2d'),g=ctx.createLinearGradient(0,0,0,256);g.addColorS
 let ao=new T.Mesh(new T.PlaneGeometry(.66,.116),new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,depthWrite:false}));ao.position.set(0,.72,.332);scene.add(ao)
 let jet=new T.Mesh(new T.CylinderGeometry(.005,.004,1,16),new T.MeshStandardMaterial({color:0x9feafa,metalness:.25,roughness:.08,emissive:0x3388cc,transparent:true,opacity:.91}));scene.add(jet);jet.visible=false
 let preset=0,tween,dirty=true
-const gl=renderer.getContext(),info=gl.getExtension('WEBGL_debug_renderer_info')
+let viewIndex=0
+const still=renderer?null:fixedViews(canvas,()=>dirty=true)
+if(still){
+ ctrl.enabled=false
+ $('#hint').textContent='Фиксированные ракурсы · WebGL недоступен'
+}
+const gl=context,info=gl?.getExtension('WEBGL_debug_renderer_info')
 const software=info&&/swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
 const ratio=Math.min(devicePixelRatio,2)
 function layout(){
  let w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return
- renderer.setPixelRatio(ratio);renderer.setSize(w,h,false);cam.aspect=w/h
+ renderer?.setPixelRatio(ratio);renderer?.setSize(w,h,false);cam.aspect=w/h
  let mobile=getComputedStyle(document.body).display==='flex'
  let center=mobile?w/2:Math.min(w*.36,($('section').offsetLeft)/2+15)
  cam.setViewOffset(w,h,w/2-center,mobile?-15:(preset===0?h*.047:0),w,h);cam.updateProjectionMatrix();focus(preset,true)
 }
 function focus(n,now=false){
+ if(still){viewIndex=0;now=true}
  let mobile=getComputedStyle(document.body).display==='flex',r=cam.aspect, [x,y,z,dist,angle,elev]=[[0,.995,0,Math.max(mobile?5.75:6.14,3.8/r),.39,.139],[0,1.299,.29,Math.max(1.69,1.62/r),.09,.075],[.242,1.303,.323,Math.max(1.39,.92/r),0,0]][n]
  $('header').style.visibility=n===0?'visible':'hidden';preset=n;cam.view.offsetY=getComputedStyle(document.body).display==='flex'?-15:(n===0?canvas.clientHeight*.047:0);cam.updateProjectionMatrix();document.querySelectorAll('nav button').forEach((a,i)=>a.classList.toggle('on',i===n))
  let target=new T.Vector3(x,y,z),pos=target.clone().add(new T.Vector3().setFromSphericalCoords(dist,Math.PI/2-elev,angle))
@@ -45,7 +53,7 @@ function focus(n,now=false){
 }
 new ResizeObserver(layout).observe(canvas)
 ctrl.addEventListener('change',()=>dirty=true);ctrl.addEventListener('start',()=>tween=null)
-document.querySelectorAll('nav button').forEach((a,i)=>a.onclick=()=>{if(i<3)focus(i);else{tween=null;cam.position.sub(ctrl.target).applyAxisAngle(new T.Vector3(0,1,0),Math.PI/2).add(ctrl.target);ctrl.update()}})
+document.querySelectorAll('nav button').forEach((a,i)=>a.onclick=()=>{if(i<3)focus(i);else if(still){let n=preset?1:(viewIndex+1)%4;focus(0);viewIndex=n}else{tween=null;cam.position.sub(ctrl.target).applyAxisAngle(new T.Vector3(0,1,0),Math.PI/2).add(ctrl.target);ctrl.update()}})
 let stage=0,vol=5,cash=false,paid=0,liters=0,busy=false,motion,refund=0,elapsed=0
 let fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU'),cost=()=>vol*5
 let action=$('.main'),back=$('#back')
@@ -86,6 +94,20 @@ action.onclick=go;back.onclick=stop
 let start,ray=new T.Raycaster()
 canvas.addEventListener('pointerdown',e=>start=[e.clientX,e.clientY])
 canvas.addEventListener('pointerup',e=>{
+ if(still&&start&&!busy){
+  let dx=e.clientX-start[0]
+  if(Math.abs(dx)>35){let n=(viewIndex+(dx<0?1:3))%4;focus(0);viewIndex=n;return}
+  let [x,y]=still.coords(e.clientX,e.clientY)
+  if(!preset){focus(1);return}
+  if(preset===1){if(x>236)focus(2);else if(!stage||stage===5)go();else focus(0);return}
+  if(y>226&&y<304&&Math.abs(x)<100){
+   if(x<-30)go()
+   else if(x<30)stage===3?go():stop()
+   else if(!stage){let vs=[1.5,5,10,19];vol=vs[(vs.indexOf(vol)+1)%4];draw()}
+  }else if(stage===1&&y>380&&y<839){if(!paid)cash=x>0||y>725;go()}
+  else focus(0)
+  return
+ }
  if(!start||busy||Math.hypot(start[0]-e.clientX,start[1]-e.clientY)>5)return
  ray.setFromCamera(new T.Vector2(e.clientX/canvas.clientWidth*2-1,1-e.clientY/canvas.clientHeight*2),cam)
  let hit=ray.intersectObject(model)[0];if(!hit)return
@@ -118,8 +140,9 @@ function loop(t){
  water.visible=liters>0;water.scale.y=.308*liters/vol;water.position.y=.006+water.scale.y/2
  jet.visible=stage===3;jet.scale.y=.467-(.006+water.scale.y)*bottle.scale.y;jet.position.set(0,1.514-jet.scale.y/2,.25);jet.scale.x=1+.09*Math.sin(t*.05)
  let quality=software&&(motion||tween||stage===3)?Math.min(ratio,480/canvas.clientHeight,640/canvas.clientWidth):ratio
- if(renderer.getPixelRatio()!==quality)renderer.setPixelRatio(quality)
- renderer.render(scene,cam);dirty=false
+ if(still)still.draw(preset,viewIndex,model.getObjectByName('Дисплей').material.map.image,bottle,liters,vol,stage===3)
+ else {if(renderer.getPixelRatio()!==quality)renderer.setPixelRatio(quality)
+ renderer.render(scene,cam)}dirty=false
  }
  requestAnimationFrame(loop)
 }
