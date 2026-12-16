@@ -1,0 +1,4 @@
+node_modules/
+source/app.js
+*.blend[0-9]
+__pycache__/
